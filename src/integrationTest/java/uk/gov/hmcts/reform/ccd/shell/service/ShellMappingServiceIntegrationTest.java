@@ -48,20 +48,20 @@ class ShellMappingServiceIntegrationTest extends TestContainers {
             + "}]}";
 
         WIREMOCK_SERVER.stubFor(get(urlPathEqualTo(SHELL_MAPPING_PATH + caseTypeId))
-            .willReturn(aResponse()
-                .withHeader(CONTENT_TYPE_HEADER, CONTENT_TYPE_VALUE)
-                .withStatus(200)
-                .withBody(body)));
+                                    .willReturn(aResponse()
+                                                    .withHeader(CONTENT_TYPE_HEADER, CONTENT_TYPE_VALUE)
+                                                    .withStatus(200)
+                                                    .withBody(body)));
 
         ShellMappingResponse response = shellMappingService.loadMappings(caseTypeId);
 
         assertThat(response)
             .isNotNull()
             .extracting(
-                ShellMappingResponse::getShellCaseTypeID,
-                r -> r.getShellCaseMappings().size(),
-                r -> r.getShellCaseMappings().getFirst().getOriginatingCaseFieldName(),
-                r -> r.getShellCaseMappings().getFirst().getShellCaseFieldName())
+                ShellMappingResponse::shellCaseTypeId,
+                r -> r.shellCaseMappings().size(),
+                r -> r.shellCaseMappings().getFirst().getOriginatingCaseFieldName(),
+                r -> r.shellCaseMappings().getFirst().getShellCaseFieldName())
             .containsExactly("FT_ShellCaseType", 1, "applicantName", "shellApplicantName");
 
         WIREMOCK_SERVER.verify(1, getRequestedFor(urlPathEqualTo(SHELL_MAPPING_PATH + caseTypeId)));
@@ -91,8 +91,8 @@ class ShellMappingServiceIntegrationTest extends TestContainers {
             .hasSize(2)
             .containsKeys(firstCaseType, secondCaseType)
             .extracting(
-                m -> m.get(firstCaseType).getShellCaseTypeID(),
-                m -> m.get(secondCaseType).getShellCaseTypeID())
+                m -> m.get(firstCaseType).shellCaseTypeId(),
+                m -> m.get(secondCaseType).shellCaseTypeId())
             .containsExactly("FT_Shell_Master", "FT_Shell_Other");
 
         WIREMOCK_SERVER.verify(1, getRequestedFor(urlPathEqualTo(SHELL_MAPPING_PATH + firstCaseType)));
@@ -139,4 +139,3 @@ class ShellMappingServiceIntegrationTest extends TestContainers {
     }
 
 }
-
