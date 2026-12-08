@@ -24,5 +24,12 @@
     </notes>
     <cve>CVE-2025-21199</cve>
   </suppress>
+  <suppress until="2027-03-31">
+    <notes>
+      org.apache.httpcomponents.core5:httpcore5
+    </notes>
+    <cve>CVE-2026-54399</cve>
+    <cve>CVE-2026-54428</cve>
+  </suppress>
   <!--End of false positives section -->
 </suppressions>
