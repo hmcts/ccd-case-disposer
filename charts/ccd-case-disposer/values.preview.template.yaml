@@ -279,8 +279,10 @@ ccd:
         IDAM_USER_URL: https://idam-web-public.aat.platform.hmcts.net
         DEFINITION_STORE_S2S_AUTHORISED_SERVICES: ccd_gw,ccd_gateway,fpl_case_service,ccd_data,ccd_ps,ccd_case_document_am_api,ccd_case_disposer
         OIDC_ISSUER: https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/hmcts
-      devmemoryRequests: "1024Mi"
-      devmemoryLimits: "2048Mi"
+      devmemoryRequests: 1Gi
+      devcpuRequests: 50m
+      devmemoryLimits: 2Gi
+      devcpuLimits: 100m
       keyVaults: [ ]
       secrets:
         DEFINITION_STORE_DB_PASSWORD:
@@ -330,6 +332,10 @@ ccd:
           username: "hmcts"
           password: "hmcts"
         postgresHostname: ${SERVICE_NAME}-postgresql
+      devmemoryRequests: 1Gi
+      devcpuRequests: 50m
+      devmemoryLimits: 2Gi
+      devcpuLimits: 100m
       keyVaults: [ ]
       secrets:
         USER_PROFILE_DB_PASSWORD:
@@ -346,8 +352,6 @@ ccd:
       image: hmctsprod.azurecr.io/ccd/data-store-api:latest
       ingressHost: ccd-data-store-api-${SERVICE_FQDN}
       imagePullPolicy: Always
-      memoryRequests: '1524Mi'
-      cpuRequests: '900m'
       autoscaling:
         enabled: false
         minReplicas: 1
@@ -379,6 +383,10 @@ ccd:
         IDAM_OAUTH2_DATA_STORE_CLIENT_SECRET: ${IDAM_OAUTH2_DATA_STORE_CLIENT_SECRET}
         ROLE_ASSIGNMENT_URL: http://am-role-assignment-service-aat.service.core-compute-aat.internal
         OIDC_ALLOWED_ISSUERS: https://forgerock-am.service.core-compute-idam-aat2.internal:8443/openam/oauth2/realms/root/realms/hmcts
+      devmemoryRequests: 1Gi
+      devcpuRequests: 50m
+      devmemoryLimits: 2Gi
+      devcpuLimits: 100m
       keyVaults: [ ]
       secrets:
         DATA_STORE_DB_PASSWORD:
