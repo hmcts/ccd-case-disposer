@@ -314,7 +314,7 @@ dependencies {
     testImplementation "org.testcontainers:postgresql:${versions.testcontainers}"
     testImplementation "org.testcontainers:junit-jupiter:${versions.testcontainers}"
     testImplementation "org.testcontainers:elasticsearch:${versions.testcontainers}"
-    testImplementation "org.awaitility:awaitility:4.3.0"
+    testImplementation "org.awaitility:awaitility:4.4.0"
     testImplementation "org.wiremock:wiremock-standalone:${versions.wiremock}"
     testImplementation "org.flywaydb:flyway-core:${versions.flyway}"
     testImplementation "com.pivovarit:throwing-function:1.6.1"
