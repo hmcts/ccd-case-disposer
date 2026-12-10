@@ -12,7 +12,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import uk.gov.hmcts.reform.ccd.data.model.CaseActionDecision;
 import uk.gov.hmcts.reform.ccd.data.model.CaseData;
+import uk.gov.hmcts.reform.ccd.data.model.CasePlan;
 import uk.gov.hmcts.reform.ccd.exception.JobInterruptedException;
 import uk.gov.hmcts.reform.ccd.exception.LogAndAuditException;
 import uk.gov.hmcts.reform.ccd.fixture.TestData;
@@ -31,15 +33,16 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -106,16 +109,16 @@ class ApplicationExecutorTest {
         ));
         when(parameterResolver.getRequestLimit()).thenReturn(2);
         when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE))).thenReturn(deletableCases);
-        when(caseDisposalWorkflow.dispose(any(CaseData.class), eq(false)))
+        when(caseDisposalWorkflow.dispose(any(CaseData.class)))
             .thenReturn(CaseDisposalWorkflow.DisposalOutcome.DELETED);
 
         givenNoSimulatedCases();
 
         applicationExecutor.execute();
 
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL, false);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL, false);
-        verify(caseDisposalWorkflow, never()).dispose(TestData.DELETABLE_CASE_DATA5_WITH_PAST_TTL, false);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
+        verify(caseDisposalWorkflow, never()).dispose(TestData.DELETABLE_CASE_DATA5_WITH_PAST_TTL);
         verify(processedCasesRecordHolder).addProcessedCase(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL);
         verify(processedCasesRecordHolder).addProcessedCase(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
         verify(processedCasesRecordHolder, never()).addProcessedCase(TestData.DELETABLE_CASE_DATA5_WITH_PAST_TTL);
@@ -137,7 +140,7 @@ class ApplicationExecutorTest {
 
         applicationExecutor.execute();
 
-        verify(caseDisposalWorkflow, times(expectedDeleteCount)).dispose(any(), eq(false));
+        verify(caseDisposalWorkflow, times(expectedDeleteCount)).dispose(any());
         verify(processedCasesRecordHolder, times(expectedDeleteCount)).addProcessedCase(any());
     }
 
@@ -156,15 +159,15 @@ class ApplicationExecutorTest {
                 throw new LogAndAuditException("log and audit failed");
             }
             return null;
-        }).when(caseDisposalWorkflow).dispose(any(),eq(false));
-        when(caseDisposalWorkflow.dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL, false))
+        }).when(caseDisposalWorkflow).dispose(any());
+        when(caseDisposalWorkflow.dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL))
             .thenReturn(CaseDisposalWorkflow.DisposalOutcome.DELETED);
 
 
         applicationExecutor.execute();
 
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL, false);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL, false);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
         verify(processedCasesRecordHolder).addProcessedCase(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
         assertThat(output).contains("Error deleting case 1");
     }
@@ -178,7 +181,7 @@ class ApplicationExecutorTest {
         CaseData caseData = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL;
         when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE)))
             .thenReturn(Set.of(caseData));
-        when(caseDisposalWorkflow.dispose(caseData, false)).thenReturn(outcome);
+        when(caseDisposalWorkflow.dispose(caseData)).thenReturn(outcome);
 
         applicationExecutor.execute();
 
@@ -191,7 +194,7 @@ class ApplicationExecutorTest {
         CaseData caseData = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL;
         when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE)))
             .thenReturn(Set.of(caseData));
-        when(caseDisposalWorkflow.dispose(caseData, false)).thenReturn(CaseDisposalWorkflow.DisposalOutcome.DELETED);
+        when(caseDisposalWorkflow.dispose(caseData)).thenReturn(CaseDisposalWorkflow.DisposalOutcome.DELETED);
 
         applicationExecutor.execute();
 
@@ -212,19 +215,111 @@ class ApplicationExecutorTest {
         when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE))).thenReturn(deletableCases);
         when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE_SIMULATION)))
             .thenReturn(simulatedCases);
-        when(caseDisposalWorkflow.dispose(any(CaseData.class),eq(false)))
+        when(caseDisposalWorkflow.dispose(any(CaseData.class)))
             .thenReturn(CaseDisposalWorkflow.DisposalOutcome.DELETED);
-        when(caseDisposalWorkflow.dispose(any(CaseData.class),eq(true)))
-            .thenReturn(CaseDisposalWorkflow.DisposalOutcome.SIMULATED);
+        CaseData firstCase = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_1;
+        CaseData secondCase = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_2;
+        CasePlan firstPlan = previewPlan(firstCase);
+        CasePlan secondPlan = previewPlan(secondCase);
+        when(caseDisposalWorkflow.preview(firstCase)).thenReturn(firstPlan);
+        when(caseDisposalWorkflow.preview(secondCase)).thenReturn(secondPlan);
 
         applicationExecutor.execute();
 
-        verify(processedCasesRecordHolder).setSimulatedCases(simulatedCases);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL, false);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL, false);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_1, true);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_2, true);
+        verify(processedCasesRecordHolder).addSimulatedCase(firstPlan);
+        verify(processedCasesRecordHolder).addSimulatedCase(secondPlan);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
+        verify(caseDisposalWorkflow, never()).dispose(firstCase);
+        verify(caseDisposalWorkflow, never()).dispose(secondCase);
         verify(caseDeletionLoggingService).logCases();
+    }
+
+    @Test
+    void shouldCountFailedPreviewTowardsRequestLimit() {
+        CaseData firstCase = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_1;
+        CaseData secondCase = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_2;
+        when(parameterResolver.getRequestLimit()).thenReturn(1);
+        when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE_SIMULATION)))
+            .thenReturn(new LinkedHashSet<>(List.of(firstCase, secondCase)));
+        when(caseDisposalWorkflow.preview(firstCase)).thenThrow(new IllegalStateException("preview failed"));
+
+        applicationExecutor.execute();
+
+        verify(processedCasesRecordHolder).addFailedSimulatedCase(firstCase);
+        verify(caseDisposalWorkflow, never()).preview(secondCase);
+        verify(caseDeletionLoggingService).logCases();
+    }
+
+    @Test
+    void shouldStopBeforeAnotherPreviewOrLiveDeletionWhenPreviewIsInterrupted() throws Exception {
+        CaseData firstCase = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_1;
+        CaseData secondCase = TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL_SIMULATION_2;
+        when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE_SIMULATION)))
+            .thenReturn(new LinkedHashSet<>(List.of(firstCase, secondCase)));
+        when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE)))
+            .thenReturn(Set.of(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL));
+        when(caseDisposalWorkflow.preview(firstCase)).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            return previewPlan(firstCase);
+        });
+
+        AtomicReference<Throwable> executionFailure = new AtomicReference<>();
+        Thread executorThread = runExecutorAsync(executionFailure);
+        executorThread.join(2_000);
+
+        assertThat(executorThread.isAlive()).isFalse();
+        assertThat(executionFailure.get()).isInstanceOf(JobInterruptedException.class);
+        verify(caseDisposalWorkflow, never()).preview(secondCase);
+        verify(caseDisposalWorkflow, never()).dispose(any());
+        verify(caseDeletionLoggingService, never()).logCases();
+    }
+
+    @Test
+    void shouldCancelSubmittedTaskAndStopSubmittingWhenInterrupted() throws Exception {
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        applicationExecutor = createApplicationExecutor(executor);
+        when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE)))
+            .thenReturn(Set.of(
+                TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL,
+                TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL));
+        FutureTask<Void> submittedTask = new FutureTask<>(() -> null);
+        when(executor.submit(any(Runnable.class))).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            return submittedTask;
+        });
+
+        AtomicReference<Throwable> executionFailure = new AtomicReference<>();
+        Thread executorThread = runExecutorAsync(executionFailure);
+        executorThread.join(2_000);
+
+        assertThat(executorThread.isAlive()).isFalse();
+        assertThat(executionFailure.get()).isInstanceOf(JobInterruptedException.class);
+        assertThat(submittedTask.isCancelled()).isTrue();
+        verify(executor).submit(any(Runnable.class));
+    }
+
+    @Test
+    void shouldNotRecordCaseWhenWorkerIsInterruptedBeforeDeletion() {
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        applicationExecutor = createApplicationExecutor(executor);
+        when(caseCollectorService.getDeletableCases(List.of(TestData.DELETABLE_CASE_TYPE)))
+            .thenReturn(Set.of(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL));
+        when(executor.submit(any(Runnable.class))).thenAnswer(invocation -> {
+            FutureTask<Void> task = new FutureTask<>(invocation.<Runnable>getArgument(0), null);
+            Thread.currentThread().interrupt();
+            try {
+                task.run();
+            } finally {
+                Thread.interrupted();
+            }
+            return task;
+        });
+
+        applicationExecutor.execute();
+
+        verify(caseDisposalWorkflow, never()).dispose(any());
+        verify(processedCasesRecordHolder, never()).addProcessedCase(any());
     }
 
     @Test
@@ -244,13 +339,13 @@ class ApplicationExecutorTest {
         doAnswer(invocation -> {
             deletionCompleted.countDown();
             return null;
-        }).when(caseDisposalWorkflow).dispose(any(),eq(false));
+        }).when(caseDisposalWorkflow).dispose(any());
 
         applicationExecutor.execute();
 
         assertThat(deletionCompleted.await(0, TimeUnit.SECONDS)).isTrue();
 
-        verify(caseDisposalWorkflow, times(2)).dispose(any(),eq(false));
+        verify(caseDisposalWorkflow, times(2)).dispose(any());
     }
 
     @Test
@@ -279,7 +374,7 @@ class ApplicationExecutorTest {
             }
             bothDeletionsCompleted.countDown();
             return null;
-        }).when(caseDisposalWorkflow).dispose(any(),eq(false));
+        }).when(caseDisposalWorkflow).dispose(any());
 
         AtomicReference<Throwable> executionFailure = new AtomicReference<>();
         Thread executorThread = runExecutorAsync(executionFailure);
@@ -332,7 +427,7 @@ class ApplicationExecutorTest {
             }
             secondDeletionCompleted.countDown();
             return null;
-        }).when(caseDisposalWorkflow).dispose(any(),eq(false));
+        }).when(caseDisposalWorkflow).dispose(any());
 
         AtomicReference<Throwable> executionFailure = new AtomicReference<>();
         Thread executorThread = runExecutorAsync(executionFailure);
@@ -347,8 +442,8 @@ class ApplicationExecutorTest {
         assertThat(executorThread.isAlive()).isFalse();
         assertThat(executionFailure.get()).isNull();
         assertThat(secondDeletionCompleted.await(0, TimeUnit.SECONDS)).isTrue();
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL, false);
-        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL, false);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL);
+        verify(caseDisposalWorkflow).dispose(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
         verify(processedCasesRecordHolder).addProcessedCase(TestData.DELETABLE_CASE_DATA_WITH_PAST_TTL);
         verify(processedCasesRecordHolder).addProcessedCase(TestData.DELETABLE_CASE_DATA4_WITH_PAST_TTL);
         verify(caseDeletionLoggingService).logCases();
@@ -380,13 +475,13 @@ class ApplicationExecutorTest {
                 throw e;
             }
             return null;
-        }).when(caseDisposalWorkflow).dispose(any(), eq(false));
+        }).when(caseDisposalWorkflow).dispose(any());
 
         AtomicReference<Throwable> executionFailure = new AtomicReference<>();
         Thread testThread = runExecutorAsync(executionFailure);
 
         assertThat(bothDeletionsStarted.await(1, TimeUnit.SECONDS)).isTrue();
-        verify(caseDisposalWorkflow, atLeastOnce()).dispose(any(), eq(false));
+        verify(caseDisposalWorkflow, atLeastOnce()).dispose(any());
 
         testThread.interrupt();
         testThread.join(2_000);
@@ -420,15 +515,23 @@ class ApplicationExecutorTest {
         testExecutor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         testExecutor.setThreadNamePrefix("test-executor-");
         testExecutor.initialize();
-        applicationExecutor = new ApplicationExecutor(
+        applicationExecutor = createApplicationExecutor(testExecutor);
+    }
+
+    private ApplicationExecutor createApplicationExecutor(ThreadPoolTaskExecutor executor) {
+        return new ApplicationExecutor(
             caseDisposalWorkflow,
             parameterResolver,
             processedCasesRecordHolder,
             caseDeletionLoggingService,
             caseCollectorService,
-            testExecutor,
+            executor,
             clock
         );
+    }
+
+    private CasePlan previewPlan(CaseData caseData) {
+        return new CasePlan(caseData.getReference(), caseData.getCaseType(), null, null, CaseActionDecision.SKIP_SHELL);
     }
 
     private void givenNoSimulatedCases() {
