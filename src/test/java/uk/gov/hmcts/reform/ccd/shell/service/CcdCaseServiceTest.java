@@ -10,7 +10,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
-import uk.gov.hmcts.reform.ccd.data.model.CaseData;
+import uk.gov.hmcts.reform.ccd.data.model.CaseActionDecision;
+import uk.gov.hmcts.reform.ccd.data.model.CasePlan;
 import uk.gov.hmcts.reform.ccd.shell.exception.ShellCaseException;
 import uk.gov.hmcts.reform.ccd.shell.model.CcdCaseResponse;
 import uk.gov.hmcts.reform.ccd.shell.model.CcdCaseSearchResponse;
@@ -114,15 +115,11 @@ class CcdCaseServiceTest {
 
     @Test
     void shouldCreateShellCaseWithOriginalCaseMetadata() {
-        CaseData originalCase = CaseData.builder()
-            .reference(ORIGINAL_CASE_REFERENCE)
-            .caseType(ORIGINAL_CASE_TYPE)
-            .build();
         ObjectNode mappedData = JsonNodeFactory.instance.objectNode().put("mapped_field", "mapped value");
         when(ccdClient.getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE))
             .thenReturn(new CcdCreateCaseEventResponse(EVENT_TOKEN));
 
-        underTest.createShellCase(originalCase, mappedData, SHELL_CASE_TYPE);
+        underTest.createShellCase(shellPlan(mappedData));
 
         ArgumentCaptor<ShellCasePayload> payloadCaptor = ArgumentCaptor.forClass(ShellCasePayload.class);
         verify(ccdClient).getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE);
@@ -143,49 +140,41 @@ class CcdCaseServiceTest {
 
     @Test
     void shouldFailWhenCreateCaseTokenResponseIsNull() {
-        CaseData originalCase = originalCase();
         when(ccdClient.getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE))
             .thenReturn(null);
 
-        assertThatThrownBy(() -> underTest.createShellCase(
-            originalCase, JsonNodeFactory.instance.objectNode(), SHELL_CASE_TYPE))
+        assertThatThrownBy(() -> underTest.createShellCase(shellPlan(JsonNodeFactory.instance.objectNode())))
             .isInstanceOf(ShellCaseException.class)
             .hasMessage("Invalid create case token returned from CCD for case " + ORIGINAL_CASE_REFERENCE);
     }
 
     @Test
     void shouldFailWhenCreateCaseTokenIsBlank() {
-        CaseData originalCase = originalCase();
         when(ccdClient.getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE))
             .thenReturn(new CcdCreateCaseEventResponse(" "));
 
-        assertThatThrownBy(() -> underTest.createShellCase(
-            originalCase, JsonNodeFactory.instance.objectNode(), SHELL_CASE_TYPE))
+        assertThatThrownBy(() -> underTest.createShellCase(shellPlan(JsonNodeFactory.instance.objectNode())))
             .isInstanceOf(ShellCaseException.class)
             .hasMessage("Invalid create case token returned from CCD for case " + ORIGINAL_CASE_REFERENCE);
     }
 
     @Test
     void shouldFailWhenCreateCaseTokenIsNull() {
-        CaseData originalCase = originalCase();
         when(ccdClient.getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE))
             .thenReturn(new CcdCreateCaseEventResponse(null));
 
-        assertThatThrownBy(() -> underTest.createShellCase(
-            originalCase, JsonNodeFactory.instance.objectNode(), SHELL_CASE_TYPE))
+        assertThatThrownBy(() -> underTest.createShellCase(shellPlan(JsonNodeFactory.instance.objectNode())))
             .isInstanceOf(ShellCaseException.class)
             .hasMessage("Invalid create case token returned from CCD for case " + ORIGINAL_CASE_REFERENCE);
     }
 
     @Test
     void shouldWrapCreateCaseTokenClientFailure() {
-        CaseData originalCase = originalCase();
         FeignException clientFailure = mock(FeignException.class);
         when(ccdClient.getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE))
             .thenThrow(clientFailure);
 
-        assertThatThrownBy(() -> underTest.createShellCase(
-            originalCase, JsonNodeFactory.instance.objectNode(), SHELL_CASE_TYPE))
+        assertThatThrownBy(() -> underTest.createShellCase(shellPlan(JsonNodeFactory.instance.objectNode())))
             .isInstanceOf(ShellCaseException.class)
             .hasMessage("Failed to create shell case " + ORIGINAL_CASE_REFERENCE)
             .hasCause(clientFailure);
@@ -193,7 +182,6 @@ class CcdCaseServiceTest {
 
     @Test
     void shouldWrapCreateCaseClientFailure() {
-        CaseData originalCase = originalCase();
         ObjectNode mappedData = JsonNodeFactory.instance.objectNode();
         FeignException clientFailure = mock(FeignException.class);
         when(ccdClient.getCreateCaseToken(SERVICE_TOKEN, USER_TOKEN, TRIGGER_ID, SHELL_CASE_TYPE))
@@ -201,7 +189,7 @@ class CcdCaseServiceTest {
         doThrow(clientFailure).when(ccdClient).createCase(
             eq(SERVICE_TOKEN), eq(USER_TOKEN), eq(SHELL_CASE_TYPE), any(ShellCasePayload.class));
 
-        assertThatThrownBy(() -> underTest.createShellCase(originalCase, mappedData, SHELL_CASE_TYPE))
+        assertThatThrownBy(() -> underTest.createShellCase(shellPlan(mappedData)))
             .isInstanceOf(ShellCaseException.class)
             .hasMessage("Failed to create shell case " + ORIGINAL_CASE_REFERENCE)
             .hasCause(clientFailure);
@@ -300,10 +288,13 @@ class CcdCaseServiceTest {
             .hasCause(clientFailure);
     }
 
-    private CaseData originalCase() {
-        return CaseData.builder()
-            .reference(ORIGINAL_CASE_REFERENCE)
-            .caseType(ORIGINAL_CASE_TYPE)
-            .build();
+    private CasePlan shellPlan(ObjectNode mappedData) {
+        return new CasePlan(
+            ORIGINAL_CASE_REFERENCE,
+            ORIGINAL_CASE_TYPE,
+            SHELL_CASE_TYPE,
+            mappedData,
+            CaseActionDecision.CREATE_SHELL
+        );
     }
 }

@@ -16,7 +16,7 @@ import java.util.Set;
 /**
  * Copy json data from original case to a new object based on the shell mappings.
  * Current logic, assumptions and behaviour is documented here:
- * https://tools.hmcts.net/confluence/spaces/LAU/pages/1973309155/05+Shell+Cases+LLD#id-05ShellCasesLLD-Datamappingdecisions
+ * https://hmcts.atlassian.net/wiki/spaces/LAU/pages/280297603/05+Shell+Cases+LLD#Data-mapping-decisions
  * Please update the above document if any logic changes
  */
 @Service
@@ -24,7 +24,7 @@ import java.util.Set;
 @Slf4j
 public class ShellCaseDataMapper {
 
-    public ObjectNode map(JsonNode caseJsonData, List<ShellCaseFieldMapping> mappings, Boolean isSimulationMode) {
+    public ObjectNode map(JsonNode caseJsonData, List<ShellCaseFieldMapping> mappings) {
 
         ObjectNode shellData = JsonNodeFactory.instance.objectNode();
         Set<String> targetPaths = new HashSet<>();
@@ -41,10 +41,6 @@ public class ShellCaseDataMapper {
             if (value != null) {
                 writeValue(shellData, targetPath, value.deepCopy());
             }
-        }
-        // If simulation mode is enabled, check and log the mapping results for each field mapping
-        if (isSimulationMode) {
-            checkAndLogMapping(caseJsonData, shellData, mappings);
         }
 
         return shellData;
@@ -129,7 +125,7 @@ public class ShellCaseDataMapper {
         targetPaths.add(targetPath);
     }
 
-    private void checkAndLogMapping(JsonNode originalCaseData,
+    public void checkAndLogMapping(JsonNode originalCaseData,
                                     ObjectNode shellCaseData, List<ShellCaseFieldMapping> mappings) {
         log.info("Checking mapping for caseId {} and caseType {}",
                  originalCaseData.get("id"), originalCaseData.get("caseType"));

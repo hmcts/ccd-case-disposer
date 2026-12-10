@@ -3,12 +3,15 @@ package uk.gov.hmcts.reform.ccd.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
+import uk.gov.hmcts.reform.ccd.data.model.CaseActionDecision;
 import uk.gov.hmcts.reform.ccd.data.model.CaseData;
-import uk.gov.hmcts.reform.ccd.shell.config.ShellCaseProperties;
+import uk.gov.hmcts.reform.ccd.data.model.CasePlan;
+import uk.gov.hmcts.reform.ccd.shell.config.ShellCaseFeature;
 import uk.gov.hmcts.reform.ccd.shell.exception.ShellCaseException;
 import uk.gov.hmcts.reform.ccd.shell.model.CcdCaseResponse;
 import uk.gov.hmcts.reform.ccd.shell.model.ShellCaseFieldMapping;
@@ -17,14 +20,15 @@ import uk.gov.hmcts.reform.ccd.shell.service.CcdCaseService;
 import uk.gov.hmcts.reform.ccd.shell.service.ShellCaseDataMapper;
 import uk.gov.hmcts.reform.ccd.shell.service.ShellDocumentService;
 import uk.gov.hmcts.reform.ccd.shell.service.ShellMappingService;
-import uk.gov.hmcts.reform.ccd.shell.service.client.CcdClient;
 
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -48,11 +52,7 @@ class CaseDisposalWorkflowTest {
     @Mock
     private ShellCaseDataMapper shellCaseDataMapper;
     @Mock
-    ShellDocumentService shellDocumentService;
-    @Mock
-    CcdClient ccdClient;
-
-    private ShellCaseProperties shellCaseProperties;
+    private ShellDocumentService shellDocumentService;
 
     private CaseDisposalWorkflow underTest;
 
@@ -65,22 +65,26 @@ class CaseDisposalWorkflowTest {
 
     @BeforeEach
     void setUp() {
-        shellCaseProperties = new ShellCaseProperties();
-        underTest = new CaseDisposalWorkflow(
+        underTest = workflowWithShellCases(true);
+    }
+
+    private CaseDisposalWorkflow workflowWithShellCases(boolean enabled) {
+        return new CaseDisposalWorkflow(
             shellMappingService,
             caseDeletionService,
             ccdCaseService,
-            shellCaseProperties,
+            new ShellCaseFeature(enabled, "SHELL_DISABLED", "createCase"),
             shellCaseDataMapper,
             shellDocumentService
         );
+
     }
 
     @Test
     void shouldReturnDeletedWithoutLoadingShellCaseDataWhenShellCasesAreDisabled() {
-        shellCaseProperties.setEnabled(false);
+        underTest = workflowWithShellCases(false);
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData,false);
+        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData);
 
         assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.DELETED);
         verify(caseDeletionService, times(1)).deleteCaseData(caseData);
@@ -89,10 +93,9 @@ class CaseDisposalWorkflowTest {
 
     @Test
     void shouldReturnDeletedWithoutLoadingOriginalCaseWhenShellMappingDoesNotExist() {
-        shellCaseProperties.setEnabled(true);
         when(shellMappingService.loadMappings(CASE_TYPE)).thenReturn(new ShellMappingResponse(null, List.of(), null));
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData,false);
+        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData);
 
         assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.DELETED);
         verify(shellMappingService).loadMappings(CASE_TYPE);
@@ -102,12 +105,11 @@ class CaseDisposalWorkflowTest {
 
     @Test
     void shouldReturnDeletedWithoutCreatingShellCaseWhenCaseStateIsNotMapped() {
-        shellCaseProperties.setEnabled(true);
         ShellMappingResponse.CaseState state = new ShellMappingResponse.CaseState("ExcludedState", "");
         when(shellMappingService.loadMappings(CASE_TYPE))
             .thenReturn(new ShellMappingResponse("ShellCaseType", List.of(state), List.of()));
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData,false);
+        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData);
 
         assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.DELETED);
         verify(shellMappingService).loadMappings(CASE_TYPE);
@@ -117,76 +119,65 @@ class CaseDisposalWorkflowTest {
 
     @Test
     void shouldCreateShellCaseWithDocumentHashesWhenShellMappingExists() {
-        shellCaseProperties.setEnabled(true);
         ObjectNode mappedData = JsonNodeFactory.instance.objectNode();
         ObjectNode originalData = JsonNodeFactory.instance.objectNode();
-        ShellMappingResponse mapping = setupShellCaseMapping(originalData,mappedData,false);
+        ShellMappingResponse mapping = setupShellCaseMapping(originalData, mappedData);
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData,false);
+        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData);
 
         assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.DELETED);
         verify(shellMappingService).loadMappings(CASE_TYPE);
         verify(ccdCaseService).loadCase(CASE_REFERENCE);
         verify(ccdCaseService).findShellCase(mapping.shellCaseTypeId(), CASE_REFERENCE);
-        verify(shellCaseDataMapper).map(originalData, mapping.shellCaseMappings(),false);
-        verify(shellDocumentService).appendDocumentHashes(mappedData);
-        verify(ccdCaseService).createShellCase(caseData, mappedData, mapping.shellCaseTypeId());
-        verify(caseDeletionService, times(1)).deleteCaseData(caseData);
+        verify(shellCaseDataMapper).map(originalData, mapping.shellCaseMappings());
+        verify(shellCaseDataMapper, never()).checkAndLogMapping(any(), any(), any());
+        InOrder liveSteps = inOrder(shellDocumentService, ccdCaseService, caseDeletionService);
+        liveSteps.verify(shellDocumentService).appendDocumentHashes(mappedData);
+        liveSteps.verify(ccdCaseService).createShellCase(shellPlan(mapping, mappedData));
+        liveSteps.verify(caseDeletionService).deleteCaseData(caseData);
     }
 
     @Test
     void shouldNotDeleteCaseWhenDocumentHashRetrievalFails() {
-        shellCaseProperties.setEnabled(true);
         ObjectNode originalData = JsonNodeFactory.instance.objectNode();
         ObjectNode mappedData = JsonNodeFactory.instance.objectNode();
-        setupShellCaseMapping(originalData,mappedData,false);
+        setupShellCaseMapping(originalData, mappedData);
         doThrow(new ShellCaseException())
             .when(shellDocumentService).appendDocumentHashes(mappedData);
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData,false);
-
-        assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.SHELL_FAILED);
+        assertThatThrownBy(() -> underTest.dispose(caseData)).isInstanceOf(ShellCaseException.class);
         verifyNoInteractions(caseDeletionService);
     }
 
     @Test
     void shouldNotDeleteCaseWhenShellCaseCreationFails() {
-        shellCaseProperties.setEnabled(true);
         ObjectNode originalData = JsonNodeFactory.instance.objectNode();
         ObjectNode mappedData = JsonNodeFactory.instance.objectNode();
-        ShellMappingResponse mapping = setupShellCaseMapping(originalData,mappedData,false);
+        ShellMappingResponse mapping = setupShellCaseMapping(originalData, mappedData);
         doThrow(new ShellCaseException()).when(ccdCaseService)
-            .createShellCase(caseData, mappedData, mapping.shellCaseTypeId());
+            .createShellCase(shellPlan(mapping, mappedData));
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData, false);
-
-        assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.SHELL_FAILED);
+        assertThatThrownBy(() -> underTest.dispose(caseData)).isInstanceOf(ShellCaseException.class);
         verify(caseDeletionService, never()).deleteCaseData(caseData);
     }
 
     @Test
-    void shouldReturnShellFailedWhenLoadingShellMappingFails() {
-        shellCaseProperties.setEnabled(true);
+    void shouldPropagateShellMappingFailureWithoutDeleting() {
         when(shellMappingService.loadMappings(CASE_TYPE)).thenThrow(new ShellCaseException());
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData, false);
-
-        assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.SHELL_FAILED);
+        assertThatThrownBy(() -> underTest.dispose(caseData)).isInstanceOf(ShellCaseException.class);
         verify(shellMappingService).loadMappings(CASE_TYPE);
         verifyNoInteractions(ccdCaseService, shellCaseDataMapper, shellDocumentService, caseDeletionService);
     }
 
     @Test
-    void shouldReturnShellFailedWhenLoadingOriginalCaseFails() {
-        shellCaseProperties.setEnabled(true);
+    void shouldPropagateOriginalCaseLoadFailureWithoutDeleting() {
         ShellMappingResponse.CaseState state = new ShellMappingResponse.CaseState(CASE_STATE, "");
         when(shellMappingService.loadMappings(CASE_TYPE))
             .thenReturn(new ShellMappingResponse("ShellCaseType", List.of(state), List.of()));
         when(ccdCaseService.loadCase(CASE_REFERENCE)).thenThrow(new ShellCaseException());
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData, false);
-
-        assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.SHELL_FAILED);
+        assertThatThrownBy(() -> underTest.dispose(caseData)).isInstanceOf(ShellCaseException.class);
         verify(shellMappingService).loadMappings(CASE_TYPE);
         verify(ccdCaseService).loadCase(CASE_REFERENCE);
         verifyNoInteractions(shellCaseDataMapper, shellDocumentService, caseDeletionService);
@@ -194,8 +185,6 @@ class CaseDisposalWorkflowTest {
 
     @Test
     void shouldNotCreateOrDeleteWhenShellCaseAlreadyExists() {
-        shellCaseProperties.setEnabled(true);
-
         ShellMappingResponse.CaseState state = new ShellMappingResponse.CaseState(CASE_STATE, "");
         ShellMappingResponse mapping = new ShellMappingResponse("ShellCaseType", List.of(state), List.of());
 
@@ -203,36 +192,53 @@ class CaseDisposalWorkflowTest {
         when(ccdCaseService.findShellCase("ShellCaseType", CASE_REFERENCE))
             .thenReturn(Optional.of(9876543210123456L));
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData, false);
+        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData);
 
         assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.SHELL_ALREADY_EXISTS);
 
         verify(ccdCaseService, never()).loadCase(CASE_REFERENCE);
-        verify(ccdCaseService, never()).createShellCase(any(), any(), any());
+        verify(ccdCaseService, never()).createShellCase(any());
         verifyNoInteractions(shellCaseDataMapper, shellDocumentService, caseDeletionService);
     }
 
     @Test
-    void shouldLogMappingIfInSimulationMode() {
-        shellCaseProperties.setEnabled(true);
+    void shouldLogMappingAndLeaveCaseUntouchedDuringPreview() {
         ObjectNode originalData = JsonNodeFactory.instance.objectNode();
         ObjectNode mappedData = JsonNodeFactory.instance.objectNode();
-        ShellMappingResponse mapping = setupShellCaseMapping(originalData,mappedData,true);
+        ShellMappingResponse mapping = setupShellCaseMapping(originalData, mappedData);
 
-        CaseDisposalWorkflow.DisposalOutcome result = underTest.dispose(caseData,true);
+        CasePlan plan = underTest.preview(caseData);
 
-        assertThat(result).isEqualTo(CaseDisposalWorkflow.DisposalOutcome.SIMULATED);
+        assertThat(plan).isEqualTo(shellPlan(mapping, mappedData));
         verify(shellMappingService).loadMappings(CASE_TYPE);
         verify(ccdCaseService).loadCase(CASE_REFERENCE);
         verify(ccdCaseService).findShellCase(mapping.shellCaseTypeId(), CASE_REFERENCE);
-        verify(shellCaseDataMapper).map(originalData, mapping.shellCaseMappings(),true);
-        verifyNoInteractions(caseDeletionService);
-        verify(ccdClient, times(0)).getCreateCaseToken(any(),any(),any(),any());
-        verify(ccdClient, times(0)).createCase(any(),any(),any(),any());
+        verify(shellCaseDataMapper).map(originalData, mapping.shellCaseMappings());
+        verify(shellCaseDataMapper).checkAndLogMapping(originalData, mappedData, mapping.shellCaseMappings());
+        verify(ccdCaseService, never()).createShellCase(any());
+        verifyNoInteractions(shellDocumentService, caseDeletionService);
     }
 
-    private ShellMappingResponse setupShellCaseMapping(ObjectNode originalData,
-                                                       ObjectNode mappedData, Boolean isSimulationMode) {
+    @Test
+    void shouldBlockDisposalWhenMappedDataIsEmpty() {
+        ObjectNode originalData = JsonNodeFactory.instance.objectNode();
+        ObjectNode mappedData = JsonNodeFactory.instance.objectNode();
+        setupShellCaseMapping(originalData, mappedData);
+        mappedData.remove("shellApplicantName");
+
+        assertThatThrownBy(() -> underTest.dispose(caseData))
+            .isInstanceOf(ShellCaseException.class)
+            .hasMessageContaining("Mapped data is empty");
+        verify(ccdCaseService, never()).createShellCase(any());
+        verifyNoInteractions(shellDocumentService, caseDeletionService);
+    }
+
+    private CasePlan shellPlan(ShellMappingResponse mapping, ObjectNode mappedData) {
+        return new CasePlan(
+            CASE_REFERENCE, CASE_TYPE, mapping.shellCaseTypeId(), mappedData, CaseActionDecision.CREATE_SHELL);
+    }
+
+    private ShellMappingResponse setupShellCaseMapping(ObjectNode originalData, ObjectNode mappedData) {
         ShellMappingResponse.CaseState state = new ShellMappingResponse.CaseState(CASE_STATE, "");
         ShellCaseFieldMapping mappingField = new ShellCaseFieldMapping(
             "applicantName",
@@ -253,8 +259,7 @@ class CaseDisposalWorkflowTest {
         when(ccdCaseService.findShellCase(mapping.shellCaseTypeId(), CASE_REFERENCE))
             .thenReturn(Optional.empty());
         when(ccdCaseService.loadCase(CASE_REFERENCE)).thenReturn(originalCase);
-        when(shellCaseDataMapper.map(originalData,
-                                     mapping.shellCaseMappings(),isSimulationMode)).thenReturn(mappedData);
+        when(shellCaseDataMapper.map(originalData, mapping.shellCaseMappings())).thenReturn(mappedData);
         return mapping;
     }
 }

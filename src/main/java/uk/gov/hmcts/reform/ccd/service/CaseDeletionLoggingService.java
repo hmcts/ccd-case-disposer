@@ -5,8 +5,8 @@ import com.google.common.collect.Lists;
 import jakarta.inject.Named;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import uk.gov.hmcts.reform.ccd.data.model.CaseData;
 import uk.gov.hmcts.reform.ccd.data.model.CaseDataView;
+import uk.gov.hmcts.reform.ccd.data.model.SimulationResult;
 import uk.gov.hmcts.reform.ccd.parameter.ParameterResolver;
 import uk.gov.hmcts.reform.ccd.util.ProcessedCasesRecordHolder;
 import uk.gov.hmcts.reform.ccd.util.SummaryStringLogBuilder;
@@ -15,7 +15,6 @@ import uk.gov.hmcts.reform.ccd.util.log.CaseDataViewBuilder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import static uk.gov.hmcts.reform.ccd.util.LogConstants.DELETED_STATE;
@@ -35,9 +34,10 @@ public class CaseDeletionLoggingService {
 
     public void logCases() {
 
-        logSimulatedCases();
+        List<SimulationResult> simulationResults = List.copyOf(processedCasesRecordHolder.getSimulationResults());
+        logSimulatedCases(simulationResults);
 
-        final List<CaseDataView> caseDataViews = buildCaseDataViews();
+        final List<CaseDataView> caseDataViews = buildCaseDataViews(simulationResults);
 
         if (caseDataViews.isEmpty()) {
             logDataIfNoDeletableOrSimulatedCasesFound();
@@ -47,18 +47,16 @@ public class CaseDeletionLoggingService {
         }
     }
 
-    private void logSimulatedCases() {
-        Set<CaseData> simulatedCases = processedCasesRecordHolder.getSimulatedCases();
-        log.info("Total Simulated Cases: " + simulatedCases.size());
-        List<List<CaseData>> partitions = Lists.partition(new ArrayList<>(simulatedCases),
-                                                          parameterResolver.getAppInsightsLogSize());
-
-        for (List<CaseData> partition : partitions) {
+    private void logSimulatedCases(List<SimulationResult> simulationResults) {
+        Integer partitionSize = parameterResolver.getAppInsightsLogSize();
+        log.info("Total Simulated Cases: {}", simulationResults.size());
+        for (List<SimulationResult> partition : Lists.partition(simulationResults, partitionSize)) {
             String batchLog = partition.stream()
-                .map(caseData -> String.format(
-                    "Simulated case type: %s, Case ref: %s",
-                    caseData.getCaseType(),
-                    caseData.getReference()
+                .map(result -> String.format(
+                    "Simulated case type: %s, Case ref: %s, Decision: %s",
+                    result.caseType(),
+                    result.caseReference(),
+                    result.decision()
                 ))
                 .collect(Collectors.joining(System.lineSeparator()));
 
@@ -72,13 +70,13 @@ public class CaseDeletionLoggingService {
         log.info(summaryString);
     }
 
-    private List<CaseDataView> buildCaseDataViews() {
+    private List<CaseDataView> buildCaseDataViews(List<SimulationResult> simulationResults) {
         final List<CaseDataView> caseDataViews = new ArrayList<>();
 
         caseDataViewBuilder.buildCaseDataViewList(
             processedCasesRecordHolder.getSuccessfullyDeletedCases(), caseDataViews, DELETED_STATE);
-        caseDataViewBuilder.buildCaseDataViewList(
-            new ArrayList<>(processedCasesRecordHolder.getSimulatedCases()), caseDataViews, SIMULATED_STATE);
+        simulationResults.forEach(result ->
+            caseDataViews.add(new CaseDataView(result.caseType(), result.caseReference(), SIMULATED_STATE)));
         caseDataViewBuilder.buildCaseDataViewList(
             processedCasesRecordHolder.getFailedToDeleteDeletedCases(), caseDataViews, FAILED_STATE);
 

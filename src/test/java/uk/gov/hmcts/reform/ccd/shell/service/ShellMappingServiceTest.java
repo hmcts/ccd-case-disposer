@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import uk.gov.hmcts.reform.ccd.shell.config.ShellCaseProperties;
+import uk.gov.hmcts.reform.ccd.shell.config.ShellCaseFeature;
 import uk.gov.hmcts.reform.ccd.shell.exception.ShellCaseException;
 import uk.gov.hmcts.reform.ccd.shell.model.ShellMappingResponse;
 import uk.gov.hmcts.reform.ccd.shell.service.client.ShellMappingClient;
@@ -42,9 +42,7 @@ class ShellMappingServiceTest {
 
     @BeforeEach
     void setUp() {
-        ShellCaseProperties shellCaseProps = new ShellCaseProperties();
-        shellCaseProps.setEnabled(true);
-        shellCaseProps.setDraftStateCategory(STATE_CATEGORY_TO_EXCLUDE);
+        ShellCaseFeature shellCaseProps = new ShellCaseFeature(true, STATE_CATEGORY_TO_EXCLUDE, "createCase");
         shellMappingService = new ShellMappingService(shellMappingClient, securityUtil, shellCaseProps);
     }
 
