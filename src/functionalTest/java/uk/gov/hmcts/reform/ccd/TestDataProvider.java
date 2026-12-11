@@ -2,10 +2,12 @@ package uk.gov.hmcts.reform.ccd;
 
 import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.core.env.Environment;
 import uk.gov.hmcts.reform.ccd.data.entity.CaseDataEntity;
 import uk.gov.hmcts.reform.ccd.helper.GlobalSearchIndexCreator;
 import uk.gov.hmcts.reform.ccd.model.DocumentField;
+import uk.gov.hmcts.reform.ccd.util.ProcessedCasesRecordHolder;
 import uk.gov.hmcts.reform.ccd.util.SecurityUtil;
 import uk.gov.hmcts.reform.ccd.utils.DatabaseTestUtils;
 import uk.gov.hmcts.reform.ccd.utils.DocumentDeleteTestUtils;
@@ -22,7 +24,7 @@ import java.util.Map;
 import static uk.gov.hmcts.reform.ccd.parameter.TestParameterResolver.DELETABLE_CASE_TYPES_PROPERTY;
 import static uk.gov.hmcts.reform.ccd.parameter.TestParameterResolver.DELETABLE_CASE_TYPES_PROPERTY_SIMULATION;
 
-@SuppressWarnings({"PMD.TestClassWithoutTestCases","PMD.TooManyMethods"})
+@SuppressWarnings({"PMD.TestClassWithoutTestCases","PMD.TooManyMethods", "PMD.CouplingBetweenObjects"})
 @Slf4j
 public class TestDataProvider {
 
@@ -72,6 +74,14 @@ public class TestDataProvider {
 
     @Inject
     private SecurityUtil securityUtil;
+
+    @Inject
+    private ProcessedCasesRecordHolder processedCasesRecordHolder;
+
+    @BeforeEach
+    void clearProcessedCases() {
+        processedCasesRecordHolder.clearState();
+    }
 
     protected static void logHostConfiguration(final Environment environment, final String testClass) {
         System.getenv().entrySet().stream()

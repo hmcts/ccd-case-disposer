@@ -6,7 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
-import uk.gov.hmcts.reform.ccd.data.model.CaseData;
+import uk.gov.hmcts.reform.ccd.data.model.CasePlan;
 import uk.gov.hmcts.reform.ccd.shell.exception.ShellCaseException;
 import uk.gov.hmcts.reform.ccd.shell.model.CcdCaseResponse;
 import uk.gov.hmcts.reform.ccd.shell.model.CcdCaseSearchResponse;
@@ -70,30 +70,31 @@ public class CcdCaseService {
         }
     }
 
-    public void createShellCase(CaseData originalCaseData, ObjectNode shellCaseData, String shellCaseType) {
+    public void createShellCase(CasePlan plan) {
         try {
             CcdCreateCaseEventResponse response = ccdClient.getCreateCaseToken(
                 securityUtil.getServiceAuthorization(),
                 securityUtil.getIdamClientToken(),
                 TRIGGER_ID,
-                shellCaseType
+                plan.shellCaseType()
             );
             if (response == null || response.token() == null || response.token().isBlank()) {
                 throw new ShellCaseException(
-                    "Invalid create case token returned from CCD for case " + originalCaseData.getReference());
+                    "Invalid create case token returned from CCD for case " + plan.originalReference());
             }
-            shellCaseData.put(ORIGINAL_CASE_REFERENCE, originalCaseData.getReference().toString());
-            shellCaseData.put(ORIGINAL_CASE_TYPE, originalCaseData.getCaseType());
-            ShellCasePayload payload = ShellCasePayload.withEvent(shellCaseData, response.token(), TRIGGER_ID);
+            plan.caseData().put(ORIGINAL_CASE_REFERENCE, plan.originalReference().toString());
+            plan.caseData().put(ORIGINAL_CASE_TYPE, plan.originalCaseType());
+            ShellCasePayload payload = ShellCasePayload.withEvent(plan.caseData(), response.token(), TRIGGER_ID);
             ccdClient.createCase(
                 securityUtil.getServiceAuthorization(),
                 securityUtil.getIdamClientToken(),
-                shellCaseType,
+                plan.shellCaseType(),
                 payload
             );
         } catch (FeignException exc) {
-            throw new ShellCaseException("Failed to create shell case " + originalCaseData.getReference(), exc);
+            throw new ShellCaseException("Failed to create shell case " + plan.originalReference(), exc);
         }
+
     }
 
     private void validateSearchResponse(CcdCaseSearchResponse response, long originalCaseReference) {
