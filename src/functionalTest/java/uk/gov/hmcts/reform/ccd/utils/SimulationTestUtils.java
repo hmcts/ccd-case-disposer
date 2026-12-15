@@ -2,7 +2,7 @@ package uk.gov.hmcts.reform.ccd.utils;
 
 import jakarta.inject.Inject;
 import org.springframework.stereotype.Component;
-import uk.gov.hmcts.reform.ccd.data.model.CaseData;
+import uk.gov.hmcts.reform.ccd.data.model.SimulationResult;
 import uk.gov.hmcts.reform.ccd.util.ProcessedCasesRecordHolder;
 
 import java.util.List;
@@ -16,13 +16,11 @@ public class SimulationTestUtils {
     private ProcessedCasesRecordHolder processedCasesRecordHolder;
 
     public void verifyDatabaseDeletionSimulation(final List<Long> simulatedEndStateRowIds) {
-        List<Long> processedRowIds = processedCasesRecordHolder.getSimulatedCases()
+        List<Long> simulatedCaseReferences = processedCasesRecordHolder.getSimulationResults()
             .stream()
-            .map(CaseData::getReference)
+            .map(SimulationResult::caseReference)
             .toList();
 
-        assertThat(simulatedEndStateRowIds)
-            .isNotNull()
-            .containsExactlyInAnyOrderElementsOf(processedRowIds);
+        assertThat(simulatedCaseReferences).containsExactlyInAnyOrderElementsOf(simulatedEndStateRowIds);
     }
 }

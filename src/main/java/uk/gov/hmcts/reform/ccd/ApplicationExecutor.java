@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import uk.gov.hmcts.reform.ccd.data.model.CaseData;
+import uk.gov.hmcts.reform.ccd.data.model.CasePlan;
 import uk.gov.hmcts.reform.ccd.exception.JobInterruptedException;
 import uk.gov.hmcts.reform.ccd.exception.LogAndAuditException;
 import uk.gov.hmcts.reform.ccd.parameter.ParameterResolver;
@@ -40,88 +41,112 @@ public class ApplicationExecutor {
     private LocalDateTime applicationStartTime;
     private LocalDateTime cutOff;
 
+    private void initCutOffTime() {
+        LocalTime cutOffTime = parameterResolver.getCutOffTime();
+        // check if we need to add one day to the cut off time
+        int dayOffset = applicationStartTime.toLocalTime().isAfter(cutOffTime) ? 1 : 0;
+        cutOff = LocalDateTime.of(applicationStartTime.plusDays(dayOffset).toLocalDate(), cutOffTime);
+    }
+
     @LogExecutionTime("Case-disposer")
     public void execute() {
 
         logParameters();
         applicationStartTime = LocalDateTime.now(clock);
+        initCutOffTime();
+
         log.info("Case-Disposer started...");
-        Set<CaseData> allDeletableCases = caseCollectorService.getDeletableCases(
-            parameterResolver.getDeletableCaseTypes());
-        Set<CaseData> simulatedCases = caseCollectorService.getDeletableCases(
-            parameterResolver.getDeletableCaseTypesSimulation());
 
         Integer requestLimit = parameterResolver.getRequestLimit();
-        processedCasesRecordHolder.setSimulatedCases(simulatedCases);
 
-        log.info("Found deletable cases {}...", allDeletableCases.size());
-        if (!simulatedCases.isEmpty()) {
-            processCases(simulatedCases, requestLimit, true);
-        }
-        if (!allDeletableCases.isEmpty()) {
-            processCases(allDeletableCases, requestLimit, false);
-        }
+        Set<CaseData> simulatedCases = caseCollectorService.getDeletableCases(
+            parameterResolver.getDeletableCaseTypesSimulation());
+        Set<CaseData> deletableCases = caseCollectorService.getDeletableCases(
+            parameterResolver.getDeletableCaseTypes());
 
+        log.info("Found deletable cases {}...", deletableCases.size());
+        previewCases(simulatedCases, requestLimit);
+        processCases(deletableCases, requestLimit - simulatedCases.size());
+        checkJobInterrupted();
         caseDeletionLoggingService.logCases();
 
         log.info("Case-Disposer finished.");
-
     }
 
     private void logParameters() {
         log.info("Request limit: {}", parameterResolver.getRequestLimit());
         log.info("Deletable case types: {}", parameterResolver.getDeletableCaseTypes());
-        log.info("Deletion simulated case types: {}", parameterResolver.getDeletableCaseTypesSimulation());
+        log.info("Simulated case types: {}", parameterResolver.getDeletableCaseTypesSimulation());
         parameterResolver.getElasticsearchHosts().forEach(host -> log.info("Elasticsearch host: {}", host));
         log.info("Hearing Case Type: {}", parameterResolver.getHearingCaseType());
     }
 
-    @SuppressWarnings({"PMD.ExceptionAsFlowControl", "PMD.CognitiveComplexity"})
-    private void processCases(final Set<CaseData> cases, int requestLimit, Boolean isSimulationMode) {
+    private void previewCases(Set<CaseData> cases, int requestLimit) {
         int remainingRequests = requestLimit;
-        LocalTime cutOffTime = parameterResolver.getCutOffTime();
-        // check if we need to add one day to the cut off time
-        int dayOffset = applicationStartTime.toLocalTime().isAfter(cutOffTime) ? 1 : 0;
-        cutOff = LocalDateTime.of(applicationStartTime.plusDays(dayOffset).toLocalDate(), cutOffTime);
-
-        List<Future<?>> futures = new ArrayList<>();
-
         for (CaseData caseData : cases) {
+            checkJobInterrupted();
             if (remainingRequests <= 0 || isCutOffTimeReached()) {
                 break;
             }
-
-            Future<?> future = taskExecutor.submit(() -> {
-                CaseDisposalWorkflow.DisposalOutcome outcome = null;
-                try {
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new InterruptedException("Case deletion interrupted");
-                    }
-                    outcome = caseDisposalWorkflow.dispose(caseData, isSimulationMode);
-                    if (outcome != CaseDisposalWorkflow.DisposalOutcome.DELETED
-                        && outcome != CaseDisposalWorkflow.DisposalOutcome.SIMULATED) {
-                        processedCasesRecordHolder.addFailedToDeleteCaseRef(caseData);
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt(); // VERY important
-                    log.warn("Case deletion interrupted for case {}", caseData.getReference());
-                } catch (LogAndAuditException e) {
-                    processedCasesRecordHolder.addFailedToDeleteCaseRef(caseData);
-                    log.error("Error deleting case {}", caseData.getReference(), e);
-                } catch (RuntimeException exc) {
-                    processedCasesRecordHolder.addFailedToDeleteCaseRef(caseData);
-                    log.error("Unexpected error deleting case {}", caseData.getReference(), exc);
-                } finally {
-                    if (outcome != CaseDisposalWorkflow.DisposalOutcome.SIMULATED) {
-                        processedCasesRecordHolder.addProcessedCase(caseData);
-                    }
-                }
-            });
-
-            futures.add(future);
+            try {
+                CasePlan plan = caseDisposalWorkflow.preview(caseData);
+                processedCasesRecordHolder.addSimulatedCase(plan);
+            } catch (RuntimeException exc) {
+                checkJobInterrupted();
+                log.error("Simulation failed - {}", caseData.getReference(), exc);
+                processedCasesRecordHolder.addFailedSimulatedCase(caseData);
+            }
             remainingRequests--;
         }
-        waitForCompletion(futures);
+    }
+
+    private void processCases(final Set<CaseData> cases, int requestLimit) {
+        int remainingRequests = requestLimit;
+        List<Future<?>> futures = new ArrayList<>();
+
+        try {
+            for (CaseData caseData : cases) {
+                if (remainingRequests <= 0 || isCutOffTimeReached()) {
+                    break;
+                }
+                checkJobInterrupted();
+                futures.add(taskExecutor.submit(() -> processCase(caseData)));
+                remainingRequests--;
+            }
+            checkJobInterrupted();
+            waitForCompletion(futures);
+        } catch (JobInterruptedException e) {
+            cancelOutstanding(futures);
+            throw e;
+        }
+    }
+
+    private void processCase(CaseData caseData) {
+        if (Thread.currentThread().isInterrupted()) {
+            log.warn("Case deletion interrupted before starting case {}", caseData.getReference());
+            return;
+        }
+
+        try {
+            CaseDisposalWorkflow.DisposalOutcome outcome = caseDisposalWorkflow.dispose(caseData);
+            if (outcome != CaseDisposalWorkflow.DisposalOutcome.DELETED) {
+                processedCasesRecordHolder.addFailedToDeleteCaseRef(caseData);
+            }
+        } catch (LogAndAuditException e) {
+            processedCasesRecordHolder.addFailedToDeleteCaseRef(caseData);
+            log.error("Error deleting case {}", caseData.getReference(), e);
+        } catch (RuntimeException exc) {
+            processedCasesRecordHolder.addFailedToDeleteCaseRef(caseData);
+            log.error("Unexpected error deleting case {}", caseData.getReference(), exc);
+        } finally {
+            processedCasesRecordHolder.addProcessedCase(caseData);
+        }
+    }
+
+    private void checkJobInterrupted() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new JobInterruptedException();
+        }
     }
 
     @SuppressWarnings("PMD.PreserveStackTrace")
@@ -131,7 +156,6 @@ public class ApplicationExecutor {
                 future.get(); // blocks
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                cancelOutstanding(futures);
                 throw new JobInterruptedException();
             } catch (ExecutionException e) {
                 log.error("Task failed {}", e.getCause(), e);
